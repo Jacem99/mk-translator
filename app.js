@@ -1,0 +1,400 @@
+/* MK Translator - offline EN<->AR dictionary */
+'use strict';
+
+const POS_AR = {
+  noun: 'اسم', verb: 'فعل', adj: 'صفة', adv: 'ظرف', phrase: 'عبارة',
+  prep_phrase: 'شبه جملة', prep: 'حرف جر', conj: 'حرف عطف', pron: 'ضمير',
+  intj: 'تعجب', num: 'عدد', proverb: 'مثل', name: 'اسم علم', det: 'أداة',
+  contraction: 'اختصار'
+};
+
+let DICT = {}, WORDS = [], WORDS_LC = [], AR_INDEX = {}, AR_KEYS = [], FORMS = {};
+let history_ = JSON.parse(localStorage.getItem('mkt_history') || '[]');
+let favs = new Set(JSON.parse(localStorage.getItem('mkt_favs') || '[]'));
+let currentTab = 'search';
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+/* ---------- Arabic normalization (mirrors the data pipeline) ---------- */
+const AR_DIAC = /[ً-ْٰـ]/g;
+function normAr(s) {
+  return String(s).replace(AR_DIAC, '')
+    .replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').trim();
+}
+const isAr = s => /[؀-ۿ]/.test(s);
+
+/* ---------- loading ---------- */
+async function fetchWithProgress(url, bar, from, to) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error('fetch failed ' + url);
+  const total = +(r.headers.get('Content-Length') || 0);
+  const rd = r.body.getReader();
+  const chunks = []; let got = 0;
+  for (;;) {
+    const {done, value} = await rd.read();
+    if (done) break;
+    chunks.push(value); got += value.length;
+    if (total) bar.style.width = (from + (to - from) * got / total).toFixed(1) + '%';
+  }
+  const buf = new Uint8Array(got);
+  let o = 0;
+  for (const c of chunks) { buf.set(c, o); o += c.length; }
+  return JSON.parse(new TextDecoder().decode(buf));
+}
+
+async function load() {
+  const bar = $('progressBar');
+  try {
+    DICT = await fetchWithProgress('data/dict-en.json', bar, 0, 70);
+    AR_INDEX = await fetchWithProgress('data/index-ar.json', bar, 70, 90);
+    FORMS = await fetchWithProgress('data/forms.json', bar, 90, 98);
+  } catch (e) {
+    $('loader').querySelector('p').textContent = 'حصلت مشكلة في تحميل القاموس. جرّب تعيد فتح التطبيق.';
+    return;
+  }
+  WORDS = Object.keys(DICT).sort((a, b) => a.toLowerCase() < b.toLowerCase() ? -1 : 1);
+  WORDS_LC = WORDS.map(w => w.toLowerCase());
+  AR_KEYS = Object.keys(AR_INDEX).sort();
+  let exCount = 0;
+  for (const w in DICT) if (DICT[w].ex) exCount++;
+  $('stats').innerHTML =
+    `<div class="stat"><b>${WORDS.length.toLocaleString('ar-EG')}</b><span>كلمة إنجليزي</span></div>` +
+    `<div class="stat"><b>${AR_KEYS.length.toLocaleString('ar-EG')}</b><span>معنى عربي</span></div>` +
+    `<div class="stat"><b>${exCount.toLocaleString('ar-EG')}</b><span>كلمة ليها أمثلة</span></div>`;
+  bar.style.width = '100%';
+  $('loader').classList.add('hidden');
+  renderHome();
+}
+
+/* ---------- search ---------- */
+function lowerBound(arr, x) {
+  let lo = 0, hi = arr.length;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (arr[m] < x) lo = m + 1; else hi = m; }
+  return lo;
+}
+
+function lev(a, b, max) {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev = [];
+  for (let j = 0; j <= b.length; j++) prev[j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    let cur = [i];
+    let rowMin = i;
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost);
+      if (cur[j] < rowMin) rowMin = cur[j];
+    }
+    if (rowMin > max) return max + 1;
+    prev = cur;
+  }
+  return prev[b.length];
+}
+
+function firstMeaning(w) {
+  const e = DICT[w];
+  if (!e) return '';
+  for (const b of e.b) for (const s of b.senses) if (s.ar.length) return s.ar[0][0];
+  return '';
+}
+function firstPos(w) {
+  const e = DICT[w];
+  return e && e.b.length ? (POS_AR[e.b[0].pos] || e.b[0].pos) : '';
+}
+
+function searchEn(qRaw) {
+  const q = qRaw.toLowerCase();
+  const out = [];
+  // exact
+  const exact = WORDS.find(w => w.toLowerCase() === q);
+  if (exact) out.push({w: exact, tag: ''});
+  // prefix
+  let i = lowerBound(WORDS_LC, q);
+  while (i < WORDS_LC.length && WORDS_LC[i].startsWith(q) && out.length < 12) {
+    if (!out.some(o => o.w === WORDS[i])) out.push({w: WORDS[i], tag: ''});
+    i++;
+  }
+  // inflected form redirect
+  if (!out.length && FORMS[q]) {
+    for (const w of FORMS[q]) out.push({w, tag: `تصريف لـ ${q}`});
+  }
+  // fuzzy
+  if (!out.length && q.length > 2) {
+    const maxD = q.length <= 4 ? 1 : 2;
+    const scored = [];
+    for (const w of WORDS) {
+      const lw = w.toLowerCase();
+      if (lw[0] !== q[0]) continue;
+      const d = lev(q, lw, maxD);
+      if (d <= maxD) scored.push([d, lw.length, w]);
+    }
+    scored.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    for (const s of scored.slice(0, 8)) out.push({w: s[2], tag: 'هل تقصد؟'});
+  }
+  return out;
+}
+
+function searchAr(qRaw) {
+  const q = normAr(qRaw);
+  const out = [];
+  let i = lowerBound(AR_KEYS, q);
+  let count = 0;
+  while (i < AR_KEYS.length && AR_KEYS[i].startsWith(q) && count < 8) {
+    const term = AR_KEYS[i];
+    const ws = AR_INDEX[term];
+    for (const w of ws.slice(0, 3)) {
+      out.push({w, term, tag: ''});
+      count++;
+      if (count >= 8) break;
+    }
+    i++;
+  }
+  return out;
+}
+
+function renderResults(q) {
+  const box = $('results');
+  if (!q.trim()) { box.innerHTML = ''; return; }
+  const rows = isAr(q) ? searchAr(q) : searchEn(q);
+  if (!rows.length) {
+    box.innerHTML = `<div class="notfound">الكلمة <span class="nf-word">«${esc(q)}»</span> مش موجودة في القاموس المحلي.<br>جرّب تهجية تانية.</div>`;
+    return;
+  }
+  box.innerHTML = rows.map(r => {
+    const mean = firstMeaning(r.w);
+    const sub = r.tag ? esc(r.tag) : (r.term ? `«${esc(r.term)}»` : esc(mean));
+    return `<button class="result-row" data-w="${esc(r.w)}">
+      <span><span class="en">${esc(r.w)}</span><br><span class="hint">${sub}</span></span>
+      <span class="pos-tag">${esc(firstPos(r.w))}</span>
+    </button>`;
+  }).join('');
+  box.querySelectorAll('.result-row').forEach(b =>
+    b.addEventListener('click', () => showWord(b.dataset.w)));
+}
+
+/* ---------- speech ---------- */
+let voices = [];
+function refreshVoices() { try { voices = speechSynthesis.getVoices(); } catch (e) { voices = []; } }
+if ('speechSynthesis' in window) { refreshVoices(); speechSynthesis.onvoiceschanged = refreshVoices; }
+
+function speak(text, lang) {
+  if (window.AndroidTTS && window.AndroidTTS.speak) { window.AndroidTTS.speak(text, lang); return; }
+  if (!('speechSynthesis' in window)) { toast('النطق الصوتي مش متاح على الجهاز ده'); return; }
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = lang;
+  const pref = lang.toLowerCase();
+  const v = voices.find(v => (v.lang || '').toLowerCase() === pref) ||
+            voices.find(v => (v.lang || '').toLowerCase().startsWith(pref.split('-')[0]));
+  if (v) u.voice = v;
+  speechSynthesis.cancel();
+  speechSynthesis.speak(u);
+}
+
+/* ---------- word view ---------- */
+function highlight(sentence, token) {
+  const re = new RegExp('\\b(' + token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')\\b', 'i');
+  return esc(sentence).replace(re, '<mark>$1</mark>');
+}
+
+function showWord(w) {
+  const e = DICT[w];
+  if (!e) return;
+  addHistory(w);
+  $('homeSection').classList.add('hidden');
+  $('aboutSection').classList.add('hidden');
+  $('results').innerHTML = '';
+  const sec = $('wordSection');
+  sec.classList.remove('hidden');
+
+  const blocks = e.b.map(b => {
+    const posAr = POS_AR[b.pos] || b.pos;
+    const forms = [];
+    if (b.pos === 'verb') {
+      forms.push(`<span class="form-chip">V1 <b>${esc(e.w)}</b></span>`);
+      if (b.f && b.f.v2) forms.push(`<span class="form-chip">V2 <b>${esc(b.f.v2)}</b></span>`);
+      if (b.f && b.f.v3) forms.push(`<span class="form-chip">V3 <b>${esc(b.f.v3)}</b></span>`);
+      if (b.f && b.f.ing) forms.push(`<span class="form-chip">-ing <b>${esc(b.f.ing)}</b></span>`);
+    } else if (b.f && b.f.pl) {
+      forms.push(`<span class="form-chip">الجمع <b>${esc(b.f.pl)}</b></span>`);
+    }
+    const senses = b.senses.map((s, i) => `
+      <div class="sense-card">
+        <div class="sense-head">
+          <span class="sense-num">${(i + 1).toLocaleString('ar-EG')}</span>
+          <span class="sense-gloss">${esc(s.g || 'معنى')}</span>
+        </div>
+        <div class="sense-ar">${s.ar.map(a =>
+          `<span class="ar-meaning">${esc(a[0])}${a[1] ? `<small>${esc(a[1])}</small>` : ''}</span>`).join('')}
+        </div>
+      </div>`).join('');
+    return `<span class="pos-chip">${posAr}</span>
+      ${forms.length ? `<div class="forms-row">${forms.join('')}</div>` : ''}
+      ${senses}`;
+  }).join('');
+
+  const uk = e.b.find(b => b.uk);
+  const ipaHtml = uk ? `<div class="ipa-row">
+      <span class="ipa">🇬🇧 <b>${esc(uk.uk)}</b></span>
+      ${uk.us && uk.us !== uk.uk ? `<span class="ipa">🇺🇸 <b>${esc(uk.us)}</b></span>` : ''}
+    </div>` : '';
+
+  sec.innerHTML = `
+    <div class="head">
+      <div class="word-title-row">
+        <span class="word-title">${esc(e.w)}</span>
+        <button class="fav-btn" id="favBtn" aria-label="مفضلة">${favs.has(w) ? '★' : '♡'}</button>
+      </div>
+      ${ipaHtml}
+      <div class="say-row">
+        <button class="say-btn" id="sayUk">🔊 🇬🇧 نطق بريطاني</button>
+        <button class="say-btn us" id="sayUs">🔊 🇺🇸 نطق أمريكي</button>
+      </div>
+    </div>
+    ${blocks}
+    <button class="ex-btn" id="exBtn">📖 أمثلة${e.ex ? ' (' + e.ex.length.toLocaleString('ar-EG') + ')' : ''}</button>
+    <div id="examplesBox"></div>`;
+
+  $('sayUk').addEventListener('click', () => speak(e.w, 'en-GB'));
+  $('sayUs').addEventListener('click', () => speak(e.w, 'en-US'));
+  $('favBtn').addEventListener('click', ev => {
+    if (favs.has(w)) { favs.delete(w); ev.target.textContent = '♡'; }
+    else { favs.add(w); ev.target.textContent = '★'; }
+    localStorage.setItem('mkt_favs', JSON.stringify([...favs]));
+    renderHome();
+  });
+  $('exBtn').addEventListener('click', () => {
+    const box = $('examplesBox');
+    if (box.innerHTML) { box.innerHTML = ''; return; }
+    if (!e.ex || !e.ex.length) {
+      box.innerHTML = '<div class="no-ex">مفيش أمثلة مترجمة متاحة للكلمة دي في القاعدة المحلية لحد دلوقتي.</div>';
+      return;
+    }
+    box.innerHTML = '<div class="examples">' + e.ex.map(x => `
+      <div class="example-card">
+        <div class="example-en">${highlight(x[0], x[2])}</div>
+        <div class="example-ar">${esc(x[1])}</div>
+      </div>`).join('') + '</div>';
+  });
+  switchTab('search', true);
+  sec.scrollIntoView();
+}
+
+/* ---------- history & favourites ---------- */
+function addHistory(w) {
+  history_ = [w, ...history_.filter(x => x !== w)].slice(0, 40);
+  localStorage.setItem('mkt_history', JSON.stringify(history_));
+  renderHome();
+}
+
+function chipList(el, words, emptyEl) {
+  el.innerHTML = words.map(w => `<button class="chip" data-w="${esc(w)}"><span style="direction:ltr">${esc(w)}</span></button>`).join('');
+  el.querySelectorAll('.chip').forEach(c => c.addEventListener('click', () => showWord(c.dataset.w)));
+  if (emptyEl) emptyEl.classList.toggle('hidden', words.length > 0);
+}
+
+function renderHome() {
+  chipList($('favList'), [...favs].slice(-24).reverse(), $('favEmpty'));
+  chipList($('historyList'), history_.slice(0, 24), $('historyEmpty'));
+}
+
+function renderListPage(title, words, emptyMsg) {
+  const sec = $('wordSection');
+  $('homeSection').classList.add('hidden');
+  $('aboutSection').classList.add('hidden');
+  sec.classList.remove('hidden');
+  sec.innerHTML = `<h2 style="color:var(--teal);font-size:1.05rem;margin-bottom:10px">${title}</h2>` +
+    (words.length
+      ? `<div class="results">${words.map(w =>
+          `<button class="result-row" data-w="${esc(w)}">
+             <span><span class="en">${esc(w)}</span><br><span class="hint">${esc(firstMeaning(w))}</span></span>
+             <span class="pos-tag">${esc(firstPos(w))}</span>
+           </button>`).join('')}</div>`
+      : `<p class="empty-note">${emptyMsg}</p>`);
+  sec.querySelectorAll('.result-row').forEach(b =>
+    b.addEventListener('click', () => showWord(b.dataset.w)));
+}
+
+/* ---------- tabs ---------- */
+function switchTab(tab, keepWord) {
+  currentTab = tab;
+  document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  $('aboutSection').classList.toggle('hidden', tab !== 'about');
+  if (tab === 'search') {
+    if (!keepWord) {
+      $('wordSection').classList.add('hidden');
+      $('homeSection').classList.remove('hidden');
+    }
+  } else if (tab === 'favs') {
+    renderListPage('⭐ الكلمات المفضلة', [...favs].reverse(), 'لسه مفيش كلمات مفضلة.');
+  } else if (tab === 'history') {
+    renderListPage('🕘 سجل البحث', history_, 'لسه مفيش بحث سابق.');
+  } else if (tab === 'about') {
+    $('wordSection').classList.add('hidden');
+    $('homeSection').classList.add('hidden');
+  }
+}
+
+/* ---------- misc ---------- */
+let toastTimer;
+function toast(msg) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.classList.remove('hidden');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.add('hidden'), 2500);
+}
+
+/* ---------- theme & font ---------- */
+const FONT_STEPS = [14, 15.5, 17, 19, 21];
+function applyFont(px) {
+  document.documentElement.style.setProperty('--fs', px + 'px');
+  localStorage.setItem('mkt_font', String(px));
+}
+function stepFont(dir) {
+  const cur = parseFloat(localStorage.getItem('mkt_font') || '17');
+  let i = FONT_STEPS.findIndex(s => Math.abs(s - cur) < .6);
+  if (i < 0) i = 2;
+  i = Math.min(FONT_STEPS.length - 1, Math.max(0, i + dir));
+  applyFont(FONT_STEPS[i]);
+}
+function applyTheme(t) {
+  document.documentElement.dataset.theme = t;
+  $('themeToggle').textContent = t === 'dark' ? '☀️' : '🌙';
+  localStorage.setItem('mkt_theme', t);
+  document.querySelector('meta[name="theme-color"]').content = t === 'dark' ? '#101a19' : '#0d5c56';
+}
+
+/* ---------- wire up ---------- */
+$('searchInput').addEventListener('input', e => {
+  $('clearSearch').classList.toggle('hidden', !e.target.value);
+  $('wordSection').classList.add('hidden');
+  $('homeSection').classList.toggle('hidden', !!e.target.value);
+  renderResults(e.target.value);
+});
+$('searchInput').addEventListener('keydown', e => {
+  if (e.key === 'Enter') {
+    const first = $('results').querySelector('.result-row');
+    if (first) showWord(first.dataset.w);
+  }
+});
+$('clearSearch').addEventListener('click', () => {
+  $('searchInput').value = '';
+  $('searchInput').dispatchEvent(new Event('input'));
+  $('searchInput').focus();
+});
+$('fontPlus').addEventListener('click', () => stepFont(1));
+$('fontMinus').addEventListener('click', () => stepFont(-1));
+$('themeToggle').addEventListener('click', () =>
+  applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'));
+document.querySelectorAll('.nav-btn').forEach(b =>
+  b.addEventListener('click', () => switchTab(b.dataset.tab)));
+
+applyFont(parseFloat(localStorage.getItem('mkt_font') || '17'));
+applyTheme(localStorage.getItem('mkt_theme') ||
+  (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+load();

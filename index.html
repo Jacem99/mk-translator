@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d5c56">
+<title>MK Translator - قاموس إنجليزي عربي أوفلاين</title>
+<meta name="description" content="قاموس إنجليزي ⇄ عربي يشتغل أوفلاين: معاني متعددة، تصريفات، نطق بريطاني وأمريكي، وأمثلة مترجمة.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="logo">MK</span>
+    <div class="brand-text">
+      <h1>MK Translator</h1>
+      <p>قاموس إنجليزي ⇄ عربي · أوفلاين</p>
+    </div>
+  </div>
+  <div class="top-actions">
+    <button id="fontMinus" class="icon-btn" title="تصغير الخط" aria-label="تصغير الخط">A-</button>
+    <button id="fontPlus" class="icon-btn" title="تكبير الخط" aria-label="تكبير الخط">A+</button>
+    <button id="themeToggle" class="icon-btn" title="الوضع الليلي / النهاري" aria-label="تبديل المظهر">🌙</button>
+  </div>
+</header>
+
+<main id="main">
+  <section id="searchSection">
+    <div class="search-box">
+      <span class="search-icon">🔎</span>
+      <input id="searchInput" type="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+             placeholder="اكتب كلمة إنجليزي أو عربي…" aria-label="بحث في القاموس">
+      <button id="clearSearch" class="clear-btn hidden" aria-label="مسح">✕</button>
+    </div>
+    <div id="results" class="results"></div>
+  </section>
+
+  <section id="homeSection" class="home">
+    <div class="offline-note" id="offlineNote">
+      ✅ التطبيق بيشتغل <strong>أوفلاين بالكامل</strong> بعد أول تحميل — مفيش أي اتصال بالإنترنت أو خدمات ترجمة خارجية.
+    </div>
+    <div class="stats" id="stats"></div>
+    <div class="home-block" id="homeFavs">
+      <h2>⭐ المفضلة</h2>
+      <div class="chip-list" id="favList"></div>
+      <p class="empty-note" id="favEmpty">لسه مفيش كلمات مفضلة. دوس على ♡ جنب أي كلمة عشان تضيفها.</p>
+    </div>
+    <div class="home-block" id="homeHistory">
+      <h2>🕘 آخر بحث</h2>
+      <div class="chip-list" id="historyList"></div>
+      <p class="empty-note" id="historyEmpty">لسه مفيش بحث سابق.</p>
+    </div>
+  </section>
+
+  <section id="wordSection" class="word-view hidden"></section>
+
+  <section id="aboutSection" class="about hidden">
+    <h2>عن التطبيق</h2>
+    <p><strong>MK Translator</strong> — قاموس إنجليزي ⇄ عربي بيشتغل أوفلاين بالكامل على موبايلك.</p>
+    <ul>
+      <li>معاني متعددة لكل كلمة، مرتبة حسب الاستخدام</li>
+      <li>نوع الكلمة (اسم / فعل / صفة…) وتصريفات الأفعال V1 V2 V3 والجمع وصيغة -ing</li>
+      <li>النطق بالرموز الصوتية IPA + نطق صوتي بريطاني 🇬🇧 وأمريكي 🇺🇸 من أصوات الجهاز نفسه</li>
+      <li>جمل أمثلة إنجليزي مترجمة للعربي مع تمييز الكلمة</li>
+      <li>بحث سريع بيتحمل أخطاء التهجية، وسجل بحث، وكلمات مفضلة</li>
+    </ul>
+    <p class="src">مصادر البيانات: Wiktionary عبر kaikki.org (CC BY-SA 4.0) وجمل Tatoeba (CC BY 2.0 FR). كل البيانات متخزنة محليًا على جهازك.</p>
+    <p class="src">الترجمة الآلية للجمل الطويلة والترجمة بالكاميرا والصوت هتيجي في نسخ جاية.</p>
+  </section>
+</main>
+
+<nav class="bottom-nav">
+  <button class="nav-btn active" data-tab="search">🔎<span>بحث</span></button>
+  <button class="nav-btn" data-tab="favs">⭐<span>المفضلة</span></button>
+  <button class="nav-btn" data-tab="history">🕘<span>السجل</span></button>
+  <button class="nav-btn" data-tab="about">ℹ️<span>عن التطبيق</span></button>
+</nav>
+
+<div id="loader" class="loader">
+  <div class="loader-card">
+    <span class="logo big">MK</span>
+    <p>بيتم تحميل القاموس المحلي…</p>
+    <div class="progress"><div id="progressBar"></div></div>
+    <p class="loader-note">أول مرة بس — بعدها التطبيق يشتغل من غير إنترنت.</p>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
