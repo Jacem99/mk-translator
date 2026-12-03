@@ -56,12 +56,6 @@ async function load() {
   WORDS = Object.keys(DICT).sort((a, b) => a.toLowerCase() < b.toLowerCase() ? -1 : 1);
   WORDS_LC = WORDS.map(w => w.toLowerCase());
   AR_KEYS = Object.keys(AR_INDEX).sort();
-  let exCount = 0;
-  for (const w in DICT) if (DICT[w].ex) exCount++;
-  $('stats').innerHTML =
-    `<div class="stat"><b>${WORDS.length.toLocaleString('ar-EG')}</b><span>كلمة إنجليزي</span></div>` +
-    `<div class="stat"><b>${AR_KEYS.length.toLocaleString('ar-EG')}</b><span>معنى عربي</span></div>` +
-    `<div class="stat"><b>${exCount.toLocaleString('ar-EG')}</b><span>كلمة ليها أمثلة</span></div>`;
   bar.style.width = '100%';
   $('loader').classList.add('hidden');
   renderHome();
