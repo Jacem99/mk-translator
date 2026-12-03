@@ -81,7 +81,37 @@
     </div>
   </section>
 
-  <section id="aboutSection" class="about hidden">
+  <section id="translateSection" class="hidden">
+      <div class="set-card">
+        <div class="dir-switch">
+          <button id="dirEnAr" class="dir-btn active">إنجليزي ← عربي</button>
+          <button id="dirArEn" class="dir-btn">عربي ← إنجليزي</button>
+        </div>
+        <textarea id="trInput" rows="4" placeholder="اكتب أو الصق جملة أو فقرة هنا…"></textarea>
+        <button id="trGo" class="btn primary">ترجم</button>
+        <p class="tr-note">الترجمة بتطلع كويسة في الجمل اليومية العادية، لكن الأمثال والتعبيرات الاصطلاحية ممكن تطلع غلط.</p>
+      </div>
+      <div id="trModelCard" class="set-card hidden">
+        <p id="trModelMsg"></p>
+        <div id="trDlWrap" class="hidden">
+          <div class="pbar"><div id="trDlBar" class="pbar-fill"></div></div>
+          <p id="trDlPct" class="tr-note"></p>
+        </div>
+        <button id="trDlBtn" class="btn primary hidden"></button>
+      </div>
+      <div id="trOutWrap" class="set-card hidden">
+        <div id="trOut" class="tr-out"></div>
+        <div class="tr-actions">
+          <button id="trCopy" class="btn">📋 نسخ</button>
+          <button id="trSay" class="btn">🔊 استمع</button>
+        </div>
+      </div>
+      <div id="trHistWrap" class="set-card hidden">
+        <h3>آخر الترجمات</h3>
+        <div id="trHist"></div>
+      </div>
+    </section>
+    <section id="aboutSection" class="about hidden">
     <h2>عن التطبيق</h2>
     <p><strong>MK Translator</strong> — قاموس إنجليزي ⇄ عربي بيشتغل أوفلاين بالكامل على موبايلك.</p>
     <ul>
@@ -101,7 +131,8 @@
   <button class="nav-btn active" data-tab="search">🔎<span>بحث</span></button>
   <button class="nav-btn" data-tab="favs">⭐<span>المفضلة</span></button>
   <button class="nav-btn" data-tab="history">🕘<span>السجل</span></button>
-  <button class="nav-btn" data-tab="about">ℹ️<span>عن التطبيق</span></button>
+  <button class="nav-btn" data-tab="translate"><span class="nav-ico">🌐</span>ترجمة</button>
+      <button class="nav-btn" data-tab="about">ℹ️<span>عن التطبيق</span></button>
 </nav>
 
 <div id="loader" class="loader">

@@ -26,6 +26,14 @@ const isAr = s => /[؀-ۿ]/.test(s);
 
 /* ---------- loading ---------- */
 async function fetchWithProgress(url, bar, from, to) {
+  // Inside the APK, read packaged assets through the native bridge:
+  // file:// XHR is blocked on some WebView generations.
+  if (window.AndroidAssets && window.AndroidAssets.read) {
+    const txt = window.AndroidAssets.read(url);
+    if (txt == null) throw new Error('asset read failed ' + url);
+    bar.style.width = to + '%';
+    return JSON.parse(txt);
+  }
   const r = await fetch(url);
   if (!r.ok) throw new Error('fetch failed ' + url);
   const total = +(r.headers.get('Content-Length') || 0);
@@ -365,6 +373,12 @@ function renderListPage(title, words, emptyMsg) {
 function switchTab(tab, keepWord) {
   currentTab = tab;
   $('settingsSection').classList.add('hidden');
+  $('translateSection').classList.toggle('hidden', tab !== 'translate');
+  if (tab === 'translate') {
+    $('wordSection').classList.add('hidden');
+    $('homeSection').classList.add('hidden');
+    showTranslate();
+  }
   document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
   $('aboutSection').classList.toggle('hidden', tab !== 'about');
   if (tab === 'search') {
@@ -465,7 +479,211 @@ applyFont(parseFloat(localStorage.getItem('mkt_font') || '17'));
 applyTheme(localStorage.getItem('mkt_theme') ||
   (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
 
-if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+// No service worker inside the APK: assets are already local, and an active SW
+// intercepting appassets.androidplatform.net can break WebView asset loading.
+if ('serviceWorker' in navigator && location.protocol !== 'file:' && !window.AndroidTTS) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 load();
+
+/* ---------- sentence translation (OPUS-MT, on-device) ---------- */
+const TR_MODELS = {
+  'en-ar': { id: 'Xenova/opus-mt-en-ar', label: 'إنجليزي ← عربي', outLang: 'ar' },
+  'ar-en': { id: 'Xenova/opus-mt-ar-en', label: 'عربي ← إنجليزي', outLang: 'en-US' }
+};
+const TR_SIZE_MB = 111;
+let trDir = localStorage.getItem('mkt_tr_dir') || 'en-ar';
+let trPipes = {};
+let trLibPromise = null;
+let trReady = { 'en-ar': localStorage.getItem('mkt_tr_ready_en-ar') === '1',
+                'ar-en': localStorage.getItem('mkt_tr_ready_ar-en') === '1' };
+const trInApk = () => !!(window.AndroidAssets && window.AndroidAssets.modelStatus);
+
+function trLoadLib() {
+  if (!trLibPromise) {
+    const url = trInApk() ? 'https://mk-models.local/vendor/transformers.min.js' : 'vendor/transformers.min.js';
+    trLibPromise = import(url).then(m => {
+      m.env.backends.onnx.wasm.numThreads = 1;
+      m.env.backends.onnx.wasm.wasmPaths = trInApk()
+        ? 'https://mk-models.local/vendor/'
+        : new URL('vendor/', location.href).href;
+      if (trInApk()) {
+        m.env.remoteHost = 'https://mk-models.local/models/';
+        m.env.remotePathTemplate = '{host}{model}/{file}';
+      }
+      return m;
+    });
+  }
+  return trLibPromise;
+}
+
+function trCheckReady() {
+  if (!trInApk()) return;
+  try {
+    for (const d of ['en-ar', 'ar-en']) {
+      if (AndroidAssets.modelStatus(d) === 'ready') {
+        trReady[d] = true;
+        localStorage.setItem('mkt_tr_ready_' + d, '1');
+      }
+    }
+  } catch (e) {}
+}
+
+function showTranslate() {
+  $('dirEnAr').classList.toggle('active', trDir === 'en-ar');
+  $('dirArEn').classList.toggle('active', trDir === 'ar-en');
+  trRenderModelCard();
+  trRenderHist();
+}
+
+function trRenderModelCard() {
+  const card = $('trModelCard');
+  if (trReady[trDir]) { card.classList.add('hidden'); return; }
+  card.classList.remove('hidden');
+  $('trModelMsg').textContent = `موديل الترجمة (${TR_MODELS[trDir].label}) مش متنزّل على الجهاز لسه. حجمه حوالي ${TR_SIZE_MB.toLocaleString('ar-EG')} ميجا — بيتنزّل مرة واحدة وبعدها بيشتغل أوفلاين تمامًا.`;
+  $('trDlBtn').textContent = `⬇️ نزّل الموديل (${TR_SIZE_MB.toLocaleString('ar-EG')} ميجا)`;
+  $('trDlBtn').classList.remove('hidden');
+  $('trDlWrap').classList.add('hidden');
+}
+
+async function trDownload() {
+  $('trDlBtn').classList.add('hidden');
+  $('trDlWrap').classList.remove('hidden');
+  const bar = $('trDlBar'), pct = $('trDlPct');
+  if (trInApk()) {
+    AndroidAssets.downloadModel(trDir);
+    await new Promise(res => {
+      const iv = setInterval(() => {
+        let p;
+        try { p = JSON.parse(AndroidAssets.dlProgress()); } catch (e) { return; }
+        if (p.total > 0) {
+          const pc = Math.min(100, 100 * p.done / p.total);
+          bar.style.width = pc.toFixed(1) + '%';
+          pct.textContent = `${(p.done / 1048576).toLocaleString('ar-EG', {maximumFractionDigits: 1})} / ${(p.total / 1048576).toLocaleString('ar-EG', {maximumFractionDigits: 0})} ميجا`;
+        }
+        if (p.state === 'done' || p.state === 'error') {
+          clearInterval(iv);
+          if (p.state === 'done') { trCheckReady(); res(); }
+          else {
+            pct.textContent = 'حصلت مشكلة في التنزيل. اتأكد من النت وجرّب تاني.';
+            $('trDlBtn').classList.remove('hidden');
+          }
+        }
+      }, 500);
+    });
+  } else {
+    // Web: the library downloads from Hugging Face and caches in the browser.
+    try {
+      await trGetPipe(trDir, (loaded, total) => {
+        if (total > 0) {
+          bar.style.width = Math.min(100, 100 * loaded / total).toFixed(1) + '%';
+          pct.textContent = `${(loaded / 1048576).toLocaleString('ar-EG', {maximumFractionDigits: 1})} / ${(total / 1048576).toLocaleString('ar-EG', {maximumFractionDigits: 0})} ميجا`;
+        }
+      });
+      trReady[trDir] = true;
+      localStorage.setItem('mkt_tr_ready_' + trDir, '1');
+    } catch (e) {
+      pct.textContent = 'حصلت مشكلة في التنزيل. اتأكد من النت وجرّب تاني.';
+      $('trDlBtn').classList.remove('hidden');
+      return;
+    }
+  }
+  trRenderModelCard();
+}
+
+async function trGetPipe(dir, onProgress) {
+  if (trPipes[dir]) return trPipes[dir];
+  const lib = await trLoadLib();
+  const prog = {};
+  trPipes[dir] = await lib.pipeline('translation', TR_MODELS[dir].id, {
+    quantized: true,
+    progress_callback: p => {
+      if (p.status === 'progress' && onProgress) {
+        prog[p.file] = p.loaded || 0;
+        const loaded = Object.values(prog).reduce((a, b) => a + b, 0);
+        onProgress(loaded, TR_SIZE_MB * 1048576);
+      }
+    }
+  });
+  return trPipes[dir];
+}
+
+function trSplitSentences(text) {
+  return text.split(/\n+/).map(p => p.trim()).filter(Boolean)
+    .map(p => p.split(/(?<=[.!?؟…])\s+/).filter(Boolean));
+}
+
+async function trTranslate() {
+  const text = $('trInput').value.trim();
+  if (!text) return;
+  if (!trReady[trDir]) { trRenderModelCard(); return; }
+  const btn = $('trGo');
+  btn.disabled = true;
+  btn.textContent = 'بيترجم…';
+  try {
+    const pipe = await trGetPipe(trDir);
+    const paras = trSplitSentences(text);
+    const outParas = [];
+    for (const sents of paras) {
+      const outSents = [];
+      for (const s of sents) {
+        const r = await pipe(s);
+        outSents.push(r[0].translation_text.trim());
+      }
+      outParas.push(outSents.join(' '));
+    }
+    const out = outParas.join('\n');
+    $('trOut').textContent = out;
+    $('trOutWrap').classList.remove('hidden');
+    trSaveHist(text, out);
+    trRenderHist();
+  } catch (e) {
+    toast('حصلت مشكلة في الترجمة. جرّب تاني.');
+  }
+  btn.disabled = false;
+  btn.textContent = 'ترجم';
+}
+
+function trSaveHist(src, dst) {
+  let h = [];
+  try { h = JSON.parse(localStorage.getItem('mkt_tr_hist') || '[]'); } catch (e) {}
+  h.unshift({ s: src, d: dst, dir: trDir, t: Date.now() });
+  if (h.length > 20) h.length = 20;
+  localStorage.setItem('mkt_tr_hist', JSON.stringify(h));
+}
+
+function trRenderHist() {
+  let h = [];
+  try { h = JSON.parse(localStorage.getItem('mkt_tr_hist') || '[]'); } catch (e) {}
+  const wrap = $('trHistWrap');
+  if (!h.length) { wrap.classList.add('hidden'); return; }
+  wrap.classList.remove('hidden');
+  $('trHist').innerHTML = h.slice(0, 10).map((x, i) => `
+    <div class="tr-hist-item" data-i="${i}">
+      <div class="src">${esc(x.s.length > 80 ? x.s.slice(0, 80) + '…' : x.s)}</div>
+      <div class="dst">${esc(x.d.length > 80 ? x.d.slice(0, 80) + '…' : x.d)}</div>
+    </div>`).join('');
+  $('trHist').querySelectorAll('.tr-hist-item').forEach(el => el.addEventListener('click', () => {
+    $('trInput').value = h[+el.dataset.i].s;
+    $('trOut').textContent = h[+el.dataset.i].d;
+    $('trOutWrap').classList.remove('hidden');
+  }));
+}
+
+$('dirEnAr').addEventListener('click', () => { trDir = 'en-ar'; localStorage.setItem('mkt_tr_dir', trDir); showTranslate(); });
+$('dirArEn').addEventListener('click', () => { trDir = 'ar-en'; localStorage.setItem('mkt_tr_dir', trDir); showTranslate(); });
+$('trGo').addEventListener('click', trTranslate);
+$('trDlBtn').addEventListener('click', trDownload);
+$('trCopy').addEventListener('click', async () => {
+  const t = $('trOut').textContent;
+  try { await navigator.clipboard.writeText(t); }
+  catch (e) {
+    const ta = document.createElement('textarea');
+    ta.value = t; document.body.appendChild(ta); ta.select();
+    document.execCommand('copy'); ta.remove();
+  }
+  toast('اتنسخت ✅');
+});
+$('trSay').addEventListener('click', () => speak($('trOut').textContent, TR_MODELS[trDir].outLang));
+trCheckReady();
+
