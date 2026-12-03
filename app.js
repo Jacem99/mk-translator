@@ -583,7 +583,7 @@ async function trDownload() {
       trReady[trDir] = true;
       localStorage.setItem('mkt_tr_ready_' + trDir, '1');
     } catch (e) {
-      pct.textContent = 'حصلت مشكلة في التنزيل. اتأكد من النت وجرّب تاني.';
+      pct.textContent = 'حصلت مشكلة في التنزيل: ' + String(e && e.message || e).slice(0, 160);
       $('trDlBtn').classList.remove('hidden');
       return;
     }
@@ -638,7 +638,7 @@ async function trTranslate() {
     trSaveHist(text, out);
     trRenderHist();
   } catch (e) {
-    toast('حصلت مشكلة في الترجمة. جرّب تاني.');
+    toast('حصلت مشكلة في الترجمة: ' + String(e && e.message || e).slice(0, 120));
   }
   btn.disabled = false;
   btn.textContent = 'ترجم';
