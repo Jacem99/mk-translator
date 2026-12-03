@@ -98,7 +98,7 @@ function firstPos(w) {
 }
 
 function searchEn(qRaw) {
-  const q = qRaw.toLowerCase();
+  const q = qRaw.toLowerCase().trim();
   const out = [];
   // exact
   const exact = WORDS.find(w => w.toLowerCase() === q);
@@ -130,7 +130,7 @@ function searchEn(qRaw) {
 }
 
 function searchAr(qRaw) {
-  const q = normAr(qRaw);
+  const q = normAr(qRaw.trim());
   const out = [];
   let i = lowerBound(AR_KEYS, q);
   let count = 0;
