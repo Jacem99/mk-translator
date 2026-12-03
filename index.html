@@ -21,6 +21,7 @@
     </div>
   </div>
   <div class="top-actions">
+    <button id="settingsBtn" class="icon-btn" title="الإعدادات" aria-label="الإعدادات">⚙️</button>
     <button id="fontMinus" class="icon-btn" title="تصغير الخط" aria-label="تصغير الخط">A-</button>
     <button id="fontPlus" class="icon-btn" title="تكبير الخط" aria-label="تكبير الخط">A+</button>
     <button id="themeToggle" class="icon-btn" title="الوضع الليلي / النهاري" aria-label="تبديل المظهر">🌙</button>
@@ -52,6 +53,33 @@
   </section>
 
   <section id="wordSection" class="word-view hidden"></section>
+
+  <section id="settingsSection" class="settings hidden">
+    <h2>⚙️ الإعدادات</h2>
+    <div class="set-card">
+      <label>سرعة النطق: <b id="rateVal">1.0x</b></label>
+      <input type="range" id="rateRange" min="0.5" max="1.5" step="0.05" value="1" dir="ltr">
+      <div class="rate-marks"><span>أبطأ</span><span>أسرع</span></div>
+    </div>
+    <div class="set-card">
+      <label>🇬🇧 الصوت البريطاني</label>
+      <select id="voiceUk" dir="ltr"></select>
+      <p class="voice-note" id="voiceUkNote"></p>
+      <button class="test-btn" data-test="uk">🔊 جرّب الصوت</button>
+    </div>
+    <div class="set-card">
+      <label>🇺🇸 الصوت الأمريكي</label>
+      <select id="voiceUs" dir="ltr"></select>
+      <p class="voice-note" id="voiceUsNote"></p>
+      <button class="test-btn" data-test="us">🔊 جرّب الصوت</button>
+    </div>
+    <div class="set-card">
+      <label>🔊 الصوت العربي (لقراءة المعاني والأمثلة العربية)</label>
+      <select id="voiceAr" dir="ltr"></select>
+      <p class="voice-note" id="voiceArNote"></p>
+      <button class="test-btn" data-test="ar">🔊 جرّب الصوت</button>
+    </div>
+  </section>
 
   <section id="aboutSection" class="about hidden">
     <h2>عن التطبيق</h2>

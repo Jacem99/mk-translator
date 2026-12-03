@@ -170,19 +170,67 @@ function renderResults(q) {
 /* ---------- speech ---------- */
 let voices = [];
 function refreshVoices() { try { voices = speechSynthesis.getVoices(); } catch (e) { voices = []; } }
-if ('speechSynthesis' in window) { refreshVoices(); speechSynthesis.onvoiceschanged = refreshVoices; }
+if ('speechSynthesis' in window) { refreshVoices(); speechSynthesis.onvoiceschanged = () => { refreshVoices(); const st = $('settingsSection'); if (st && !st.classList.contains('hidden')) fillVoiceSelects(); }; }
+
+function normLang(l) { return (l || '').replace('_', '-').toLowerCase(); }
+
+function ttsVoices() {
+  if (window.AndroidTTS && window.AndroidTTS.getVoices) {
+    try {
+      return JSON.parse(AndroidTTS.getVoices()).map(v => ({name: v.name, lang: (v.lang || '').replace('_', '-')}));
+    } catch (e) { return []; }
+  }
+  return voices;
+}
 
 function speak(text, lang) {
-  if (window.AndroidTTS && window.AndroidTTS.speak) { window.AndroidTTS.speak(text, lang); return; }
+  const rate = parseFloat(localStorage.getItem('mkt_rate') || '1');
+  const key = lang === 'en-GB' ? 'mkt_voice_uk' : lang === 'en-US' ? 'mkt_voice_us' : 'mkt_voice_ar';
+  const saved = localStorage.getItem(key) || '';
+  if (window.AndroidTTS && window.AndroidTTS.speak) { AndroidTTS.speak(text, lang, rate, saved); return; }
   if (!('speechSynthesis' in window)) { toast('النطق الصوتي مش متاح على الجهاز ده'); return; }
   const u = new SpeechSynthesisUtterance(text);
   u.lang = lang;
-  const pref = lang.toLowerCase();
-  const v = voices.find(v => (v.lang || '').toLowerCase() === pref) ||
-            voices.find(v => (v.lang || '').toLowerCase().startsWith(pref.split('-')[0]));
+  u.rate = rate;
+  const pref = normLang(lang);
+  let v = saved ? voices.find(x => x.name === saved) : null;
+  if (!v) v = voices.find(x => normLang(x.lang) === pref) ||
+             voices.find(x => normLang(x.lang).startsWith(pref.split('-')[0]));
   if (v) u.voice = v;
   speechSynthesis.cancel();
   speechSynthesis.speak(u);
+}
+
+/* ---------- settings ---------- */
+const VOICE_DEFS = [
+  {sel: 'voiceUk', note: 'voiceUkNote', store: 'mkt_voice_uk', match: l => normLang(l) === 'en-gb', label: 'بريطاني'},
+  {sel: 'voiceUs', note: 'voiceUsNote', store: 'mkt_voice_us', match: l => normLang(l) === 'en-us', label: 'أمريكي'},
+  {sel: 'voiceAr', note: 'voiceArNote', store: 'mkt_voice_ar', match: l => normLang(l).startsWith('ar'), label: 'عربي'}
+];
+
+function fillVoiceSelects() {
+  const vs = ttsVoices();
+  for (const d of VOICE_DEFS) {
+    const el = $(d.sel), note = $(d.note);
+    const list = vs.filter(v => d.match(v.lang));
+    const saved = localStorage.getItem(d.store) || '';
+    el.innerHTML = '<option value="">تلقائي (أقرب صوت متاح)</option>' +
+      list.map(v => `<option value="${esc(v.name)}"${v.name === saved ? ' selected' : ''}>${esc(v.name)}</option>`).join('');
+    if (!(saved && list.some(v => v.name === saved))) el.value = '';
+    note.textContent = list.length
+      ? `${list.length.toLocaleString('ar-EG')} صوت متاح على الجهاز`
+      : `مفيش صوت ${d.label} منفصل متاح على الجهاز — هيتم استخدام أقرب صوت موجود.`;
+    el.onchange = () => localStorage.setItem(d.store, el.value);
+  }
+}
+
+function showSettings() {
+  $('homeSection').classList.add('hidden');
+  $('aboutSection').classList.add('hidden');
+  $('wordSection').classList.add('hidden');
+  $('settingsSection').classList.remove('hidden');
+  fillVoiceSelects();
+  window.scrollTo(0, 0);
 }
 
 /* ---------- word view ---------- */
@@ -249,6 +297,8 @@ function showWord(w) {
     <button class="ex-btn" id="exBtn">📖 أمثلة${e.ex ? ' (' + e.ex.length.toLocaleString('ar-EG') + ')' : ''}</button>
     <div id="examplesBox"></div>`;
 
+  sec.querySelectorAll('.ar-meaning').forEach(el =>
+    el.addEventListener('click', () => speak(el.firstChild.textContent.trim(), 'ar')));
   $('sayUk').addEventListener('click', () => speak(e.w, 'en-GB'));
   $('sayUs').addEventListener('click', () => speak(e.w, 'en-US'));
   $('favBtn').addEventListener('click', ev => {
@@ -264,11 +314,13 @@ function showWord(w) {
       box.innerHTML = '<div class="no-ex">مفيش أمثلة مترجمة متاحة للكلمة دي في القاعدة المحلية لحد دلوقتي.</div>';
       return;
     }
-    box.innerHTML = '<div class="examples">' + e.ex.map(x => `
+    box.innerHTML = '<div class="examples">' + e.ex.map((x, i) => `
       <div class="example-card">
         <div class="example-en">${highlight(x[0], x[2])}</div>
-        <div class="example-ar">${esc(x[1])}</div>
+        <div class="example-ar">${esc(x[1])} <button class="mini-say" data-i="${i}" aria-label="استمع">🔊</button></div>
       </div>`).join('') + '</div>';
+    box.querySelectorAll('.mini-say').forEach(b =>
+      b.addEventListener('click', () => speak(e.ex[+b.dataset.i][1], 'ar')));
   });
   switchTab('search', true);
   sec.scrollIntoView();
@@ -312,6 +364,7 @@ function renderListPage(title, words, emptyMsg) {
 /* ---------- tabs ---------- */
 function switchTab(tab, keepWord) {
   currentTab = tab;
+  $('settingsSection').classList.add('hidden');
   document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
   $('aboutSection').classList.toggle('hidden', tab !== 'about');
   if (tab === 'search') {
@@ -383,6 +436,30 @@ $('themeToggle').addEventListener('click', () =>
   applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'));
 document.querySelectorAll('.nav-btn').forEach(b =>
   b.addEventListener('click', () => switchTab(b.dataset.tab)));
+$('settingsBtn').addEventListener('click', showSettings);
+
+const rateRange = $('rateRange');
+rateRange.value = parseFloat(localStorage.getItem('mkt_rate') || '1');
+function updRateLabel() {
+  $('rateVal').textContent = parseFloat(rateRange.value).toLocaleString('ar-EG', {minimumFractionDigits: 1, maximumFractionDigits: 2}) + 'x';
+}
+rateRange.addEventListener('input', () => { localStorage.setItem('mkt_rate', rateRange.value); updRateLabel(); });
+updRateLabel();
+document.querySelectorAll('.test-btn').forEach(b => b.addEventListener('click', () => {
+  const t = b.dataset.test;
+  if (t === 'uk') speak('This is a test of the British voice.', 'en-GB');
+  else if (t === 'us') speak('This is a test of the American voice.', 'en-US');
+  else speak('مرحبًا! هذا اختبار للصوت العربي.', 'ar');
+}));
+
+let lastY = window.scrollY;
+window.addEventListener('scroll', () => {
+  const y = window.scrollY;
+  const tb = document.querySelector('.topbar');
+  if (y > 80 && y > lastY + 4) tb.classList.add('top-hidden');
+  else if (y < lastY - 4 || y <= 80) tb.classList.remove('top-hidden');
+  lastY = y;
+}, {passive: true});
 
 applyFont(parseFloat(localStorage.getItem('mkt_font') || '17'));
 applyTheme(localStorage.getItem('mkt_theme') ||
