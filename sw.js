@@ -1,5 +1,5 @@
 /* MK Translator service worker - full offline after first load */
-const CACHE = 'mkt-v3';
+const CACHE = 'mkt-v4';
 const ASSETS = [
   './',
   'index.html',
